@@ -66,6 +66,13 @@ class Handler(BaseHTTPRequestHandler):
         path=urllib.parse.urlsplit(self.path)
         if path.path=='/': return self.send(200,(ROOT/'index.html').read_bytes(),'text/html; charset=utf-8')
         if path.path=='/health': return self.send(200,{'status':'ok'})
+        if path.path=='/api/details':
+            uid=urllib.parse.parse_qs(path.query).get('id',[''])[0]
+            if not re.fullmatch(r'[0-9]{1,18}',uid): return self.send(400,{'error':'Invalid user ID.'})
+            try:
+                u=api(USERS+'/users/'+uid)
+                return self.send(200,{'created':u.get('created'),'verified':bool(u.get('hasVerifiedBadge'))})
+            except Exception: return self.send(503,{'error':'Profile details unavailable. Try again later.'})
         if path.path=='/api/search':
             q=urllib.parse.parse_qs(path.query).get('q',[''])[0].strip()
             m=re.fullmatch(r'https?://(?:www\.)?roblox\.com/users/(\d+)(?:/[^?#]*)?(?:[?#].*)?',q,re.I)
