@@ -90,9 +90,12 @@ def games_lookup(q):
     data=api(query_url('https://games.roblox.com/v1/games',universeIds=','.join(map(str,ids)))).get('data',[])
     icons=image_map('https://thumbnails.roblox.com/v1/games/icons',dict(universeIds=','.join(map(str,ids)),size='150x150',format='Png',isCircular='false'))
     return [dict(id=g.get('id'),placeId=g.get('rootPlaceId'),name=g.get('name'),creator=(g.get('creator') or {}).get('name'),playing=g.get('playing'),visits=g.get('visits'),created=g.get('created'),updated=g.get('updated'),favorites=g.get('favoritedCount'),maxPlayers=g.get('maxPlayers'),image=icons.get(g.get('id'))) for g in data if g.get('rootPlaceId')]
-def marketplace_lookup(q,cursor,category,sort):
+def marketplace_lookup(q,cursor,category,sort,price_filter='paid'):
     # Read-only public avatar catalog; all purchases stay on the official platform.
     p={'Category':category,'Keyword':q,'Limit':30,'SortType':sort}
+    p['IncludeNotForSale']='false'
+    if price_filter=='paid': p['MinPrice']=1
+    if price_filter=='free': p['MaxPrice']=0
     if cursor: p['Cursor']=cursor
     response=api(query_url('https://catalog.roblox.com/v1/search/items/details',**p))
     data=response.get('data',[])
@@ -104,7 +107,16 @@ def marketplace_lookup(q,cursor,category,sort):
     items=[]
     for x in data:
         if not isinstance(x.get('id'),int) or x.get('itemType') not in ('Asset','Bundle'): continue
-        items.append(dict(id=x['id'],type=x['itemType'],name=x.get('name'),creator=x.get('creatorName'),price=x.get('price'),priceStatus=x.get('priceStatus'),image=(ai if x['itemType']=='Asset' else bi).get(x['id'])))
+        status=str(x.get('priceStatus') or '').lower()
+        price=x.get('price')
+        if status in ('offsale','noresellers'): kind='unavailable'
+        elif status=='free': kind='free'; price=0
+        elif isinstance(price,(int,float)) and price>0: kind='paid'
+        elif isinstance(x.get('lowestPrice'),(int,float)) and x['lowestPrice']>0: kind='paid'; price=x['lowestPrice']
+        elif price==0: kind='free'
+        else: kind='unknown'
+        if price_filter in ('paid','free') and kind!=price_filter: continue
+        items.append(dict(priceKind=kind,id=x['id'],type=x['itemType'],name=x.get('name'),creator=x.get('creatorName'),price=price,priceStatus=x.get('priceStatus'),image=(ai if x['itemType']=='Asset' else bi).get(x['id'])))
     return {'items':items,'nextCursor':response.get('nextPageCursor')}
 
 class Handler(BaseHTTPRequestHandler):
@@ -128,11 +140,12 @@ class Handler(BaseHTTPRequestHandler):
             cursor=params.get('cursor',[''])[0]
             category=params.get('category',['1'])[0]
             sort=params.get('sort',['0'])[0]
-            if len(q)>180 or len(cursor)>1500 or category not in ('1','3','11','13','12') or sort not in ('0','3','4'): return self.send(400,{'error':'Invalid search.'})
+            price_filter=params.get('priceFilter',['paid'])[0]
+            if len(q)>180 or len(cursor)>1500 or category not in ('1','3','4','11','13','12') or sort not in ('0','1','2','3','4','5') or price_filter not in ('paid','free','all'): return self.send(400,{'error':'Invalid search.'})
             try:
                 if path.path=='/api/games':
                     return self.send(200,{'games':games_lookup(q or 'obby')})
-                return self.send(200,marketplace_lookup(q,cursor,category,sort))
+                return self.send(200,marketplace_lookup(q,cursor,category,sort,price_filter))
             except Exception:
                 return self.send(503,{'error':'Roblox search is temporarily unavailable. Try again shortly or use a game link.'})
         if path.path=='/health': return self.send(200,{'status':'ok'})
