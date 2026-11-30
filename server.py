@@ -62,8 +62,9 @@ def image_map(url,params):
                 out[row.get('targetId')]=link
         return out
     except Exception: return {}
-def games_lookup(q):
+def games_lookup(q,cursor='',session='00000000-0000-4000-8000-000000000001'):
     ids=[]
+    next_cursor=None
     m=re.fullmatch(r'https?://(?:www\.)?roblox\.com/games/(\d+)(?:/[^?#]*)?(?:[?#].*)?',q,re.I)
     if m or re.fullmatch(r'\d{1,18}',q):
         place=m.group(1) if m else q
@@ -73,7 +74,10 @@ def games_lookup(q):
         ids=[int(q.split(':')[1])]
     else:
         # Use Roblox's public keyword search rather than a fixed game list.
-        response=api(query_url('https://apis.roblox.com/search-api/omni-search',searchQuery=q,sessionId='00000000-0000-4000-8000-000000000001',pageType='Game'))
+        params=dict(searchQuery=q,sessionId=session,pageType='all')
+        if cursor: params['pageToken']=cursor
+        response=api(query_url('https://apis.roblox.com/search-api/omni-search',**params))
+        next_cursor=response.get('nextPageToken')
         def walk(x):
             if isinstance(x,dict):
                 uid=x.get('universeId')
@@ -85,14 +89,14 @@ def games_lookup(q):
             elif isinstance(x,list):
                 for v in x: walk(v)
         walk(response)
-    ids=ids[:25]
-    if not ids: return []
+    ids=ids[:100]
+    if not ids: return {'games':[],'nextCursor':next_cursor}
     data=api(query_url('https://games.roblox.com/v1/games',universeIds=','.join(map(str,ids)))).get('data',[])
     icons=image_map('https://thumbnails.roblox.com/v1/games/icons',dict(universeIds=','.join(map(str,ids)),size='150x150',format='Png',isCircular='false'))
-    return [dict(id=g.get('id'),placeId=g.get('rootPlaceId'),name=g.get('name'),creator=(g.get('creator') or {}).get('name'),playing=g.get('playing'),visits=g.get('visits'),created=g.get('created'),updated=g.get('updated'),favorites=g.get('favoritedCount'),maxPlayers=g.get('maxPlayers'),image=icons.get(g.get('id'))) for g in data if g.get('rootPlaceId')]
+    return {'games':[dict(id=g.get('id'),placeId=g.get('rootPlaceId'),name=g.get('name'),creator=(g.get('creator') or {}).get('name'),playing=g.get('playing'),visits=g.get('visits'),created=g.get('created'),updated=g.get('updated'),favorites=g.get('favoritedCount'),maxPlayers=g.get('maxPlayers'),image=icons.get(g.get('id'))) for g in data if g.get('rootPlaceId')],'nextCursor':next_cursor}
 def marketplace_lookup(q,cursor,category,sort,price_filter='paid'):
     # Read-only public avatar catalog; all purchases stay on the official platform.
-    p={'Category':category,'Keyword':q,'Limit':30,'SortType':sort}
+    p={'Category':category,'Keyword':q,'Limit':30,'SortType':sort,'SortAggregation':5}
     p['IncludeNotForSale']='false'
     if price_filter=='paid': p['MinPrice']=1
     if price_filter=='free': p['MaxPrice']=0
@@ -141,10 +145,12 @@ class Handler(BaseHTTPRequestHandler):
             category=params.get('category',['1'])[0]
             sort=params.get('sort',['0'])[0]
             price_filter=params.get('priceFilter',['paid'])[0]
-            if len(q)>180 or len(cursor)>1500 or category not in ('1','3','4','11','13','12') or sort not in ('0','1','2','3','4','5') or price_filter not in ('paid','free','all'): return self.send(400,{'error':'Invalid search.'})
+            session=params.get('session',['00000000-0000-4000-8000-000000000001'])[0]
+            if not re.fullmatch(r'[a-fA-F0-9-]{36}',session): session='00000000-0000-4000-8000-000000000001'
+            if len(q)>180 or len(cursor)>1500 or category not in ('0','1','2','3','4','5','11','13','12') or sort not in ('0','1','2','3','4','5') or price_filter not in ('paid','free','all'): return self.send(400,{'error':'Invalid search.'})
             try:
                 if path.path=='/api/games':
-                    return self.send(200,{'games':games_lookup(q or 'obby')})
+                    return self.send(200,games_lookup(q or 'obby',cursor,session))
                 return self.send(200,marketplace_lookup(q,cursor,category,sort,price_filter))
             except Exception:
                 return self.send(503,{'error':'Roblox search is temporarily unavailable. Try again shortly or use a game link.'})
