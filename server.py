@@ -136,11 +136,12 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers(); self.wfile.write(body)
     def do_GET(self):
         path=urllib.parse.urlsplit(self.path)
-        if path.path=='/': return self.send(200,(ROOT/'index.html').read_bytes(),'text/html; charset=utf-8')
+        if path.path=='/' and not urllib.parse.parse_qs(path.query).get('q'): return self.send(200,(ROOT/'landing.html').read_bytes(),'text/html; charset=utf-8')
+        if path.path in ('/','/players'): return self.send(200,(ROOT/'index.html').read_bytes(),'text/html; charset=utf-8')
         if path.path=='/tools': return self.send(200,(ROOT/'tools.html').read_bytes(),'text/html; charset=utf-8')
         if path.path=='/robots.txt': return self.send(200,b'User-agent: *\nDisallow: /api/\nSitemap: https://bloxs-finder.onrender.com/sitemap.xml\n','text/plain; charset=utf-8')
         if path.path=='/sitemap.xml':
-            urls=['/','/tools','/explore?tab=games','/explore?tab=market']
+            urls=['/','/players','/tools','/explore?tab=games','/explore?tab=market']
             xml='<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+''.join('<url><loc>https://bloxs-finder.onrender.com'+u+'</loc></url>' for u in urls)+'</urlset>'
             return self.send(200,xml.encode(),'application/xml; charset=utf-8')
         if path.path=='/explore': return self.send(200,(ROOT/'explore.html').read_bytes(),'text/html; charset=utf-8')
